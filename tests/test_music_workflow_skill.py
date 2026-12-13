@@ -22,7 +22,8 @@ DELIVERY_FILES = (
     "references/creative-workflow.md", "references/producer-library.md",
     "references/suno-feature-guide.md", "references/suno-mcp-map.md",
     "references/suno-official-sources.md", "references/suno-workflow.md",
-    "scripts/library.py", "scripts/project.py", "scripts/record_io.py",
+    "scripts/library.py", "scripts/project.py", "scripts/record_io.py", "scripts/audio_probe.py",
+    "scripts/song_review.py", "scripts/delivery.py", "references/production-checks.md",
 )
 LYRICS = "[Verse]\n\u98ce\u5439\u8fc7\u65e7\u8857\n\n[Chorus]\n\u6211\u4eec\u56de\u5bb6\n"
 
@@ -410,7 +411,10 @@ class SkillDeliveryTest(BatchCase):
         self.assertEqual(self.candidate(batch)["id"], first["id"])
         with self.assertRaises(self.p.ProjectError):
             self.candidate(batch, amplitude=1)
-        other = self.submitted(["song-1"])
+        # Duplicate ownership is now blocked at receipt time, before candidate import.
+        other = self.observe(self.batch(), "uncertain")
+        with self.assertRaises(self.p.ProjectError):
+            self.observe(other, "submitted", ["song-1"])
         with self.assertRaises(self.p.ProjectError):
             self.candidate(other)
         self.assertEqual(len(self.manifest()["candidates"]), 1)

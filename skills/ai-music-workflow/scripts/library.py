@@ -111,7 +111,7 @@ def _verify(root, relative, digest):
     return path
 
 
-def _entry(root, row, rev):
+def _entry(root, row, rev, *, metadata_only=False):
     path = _verify(root, rev["path"], rev["sha256"])
     data = io.read_json(path)
     card_fields = ("kind", "title", "tags", "applies_to", "avoid_when", "source", "permissions")
@@ -126,7 +126,9 @@ def _entry(root, row, rev):
     _card({key: data[key] for key in card_fields})
     prefix = f"entries/{row['id']}/{rev['revision']}/"
     io.require(data.get("note_path") == prefix + "note.md", "path", "Invalid note path.")
-    _verify(root, data["note_path"], data.get("note_sha256"))
+    _hash(data["note_sha256"])
+    if not metadata_only:
+        _verify(root, data["note_path"], data.get("note_sha256"))
     io.require("attachment" in data, "schema", "Missing attachment field.")
     attachment = data["attachment"]
     if attachment is not None:
@@ -135,9 +137,13 @@ def _entry(root, row, rev):
         io.require(isinstance(attachment["path"], str) and attachment["path"].startswith(prefix + "source/")
                    and len(Path(attachment["path"]).parts) == 5,
                    "path", "Invalid attachment path.")
-        file = _verify(root, attachment["path"], attachment["sha256"])
-        io.require(type(attachment["bytes"]) is int and file.stat().st_size == attachment["bytes"],
-                   "integrity", "Attachment size mismatch.")
+        _hash(attachment["sha256"])
+        io.inside(root, attachment["path"])
+        io.require(type(attachment["bytes"]) is int and attachment["bytes"] > 0,
+                   "schema", "Invalid attachment length.")
+        if not metadata_only:
+            file = _verify(root, attachment["path"], attachment["sha256"])
+            io.require(file.stat().st_size == attachment["bytes"], "integrity", "Attachment size mismatch.")
     return data
 
 
@@ -154,7 +160,7 @@ def _revision(row, revision):
     return rows[0]
 
 
-def _load(root):
+def _load(root, *, audit=True):
     state = io.read_json(io.inside(root, "library.json"))
     io.require(type(state.get("schema_version")) is int and state["schema_version"] == 1,
                "schema", "Unsupported library schema; no automatic migration.")
@@ -179,7 +185,9 @@ def _load(root):
                        and rev["path"] == f"entries/{row['id']}/{rev['revision']}/entry.json",
                        "schema", "Duplicate revision or invalid path.")
             revisions.add(rev["revision"])
-            _entry(root, row, rev)
+            _hash(rev["sha256"])
+            if audit:
+                _entry(root, row, rev)
         active = None
         for event in row["events"]:
             io.require(isinstance(event, dict) and event.get("action") in ("approve", "revoke")
@@ -327,7 +335,7 @@ def approve_entry(root, entry_id, revision, approval_file):
 def revoke_entry(root, entry_id, reason_file):
     root, reason = _root(root), _safe_text(io.read_text(reason_file))
     with _locked(root):
-        state = _load(root)
+        state = _load(root, audit=False)
         row = _find(state, entry_id)
         row["events"].append(dict(action="revoke", text=reason, at=io.now()))
         row["active_revision"] = None
@@ -345,13 +353,27 @@ def _view(root, row, rev):
 def get_entry(root, entry_id, revision=None):
     root = _root(root)
     with _locked(root):
-        row = _find(_load(root), entry_id)
+        row = _find(_load(root, audit=False), entry_id)
         rev = _revision(row, row["active_revision"] if revision is None else revision)
         return _view(root, row, rev)
 
 
 def _normalized(value):
     return unicodedata.normalize("NFKC", value).casefold()
+
+
+def _active_cards(root, state, kinds):
+    # Never skip approval-chain checks. Read no notes or audio just to rank a tag.
+    for row in state["entries"]:
+        if row["active_revision"] is None:
+            continue
+        rev = _revision(row, row["active_revision"])
+        data = _entry(root, row, rev, metadata_only=True)
+        if not data["permissions"]["assistant_read"] or not data["permissions"]["reuse"]:
+            continue
+        if kinds and data["kind"] not in kinds:
+            continue
+        yield row, rev, data
 
 
 def search_library(root, query_file):
@@ -366,33 +388,82 @@ def search_library(root, query_file):
     offset, limit = query.get("offset", 0), query.get("limit", 20)
     io.require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 100,
                "query", "Expected nonnegative offset and limit between 1 and 100.")
-    results = []
+    results, warnings = [], []
     with _locked(root):
-        state = _load(root)
-        for row in state["entries"]:
-            if row["active_revision"] is None:
-                continue
-            rev = _revision(row, row["active_revision"])
-            data = _entry(root, row, rev)
-            if not data["permissions"]["assistant_read"] or not data["permissions"]["reuse"]:
-                continue
-            if filters["kinds"] and data["kind"] not in filters["kinds"]:
-                continue
+        state = _load(root, audit=False)
+        for row, rev, data in _active_cards(root, state, filters["kinds"]):
             if not set(filters["tags"]) <= {_normalized(t) for t in data["tags"]}:
                 continue
-            data = _view(root, row, rev)
+            try:
+                note = _safe_text(io.read_text(_verify(root, data["note_path"], data["note_sha256"])))
+            except (LibraryError, OSError) as exc:
+                if getattr(exc, "code", "io") not in ("integrity", "io", "input"):
+                    raise
+                warnings.append(dict(id=row["id"], error="note_unavailable"))
+                continue
+            data = dict(data, note=note, status="active", sha256=rev["sha256"])
             fields = {k: _normalized(" ".join(data[k]) if k == "tags" else data[k])
                       for k in ("title", "tags", "applies_to", "avoid_when", "note")}
             if not all(any(word in value for value in fields.values()) for word in filters["keywords"]):
                 continue
+            if data["attachment"]:
+                try:
+                    _entry(root, row, rev)
+                except (LibraryError, OSError) as exc:
+                    if getattr(exc, "code", "io") not in ("integrity", "io"):
+                        raise
+                    warnings.append(dict(id=row["id"], error="attachment_unavailable"))
+                    continue
             matched = [k for k, value in fields.items() if any(w in value for w in filters["keywords"])]
             if filters["tags"] and "tags" not in matched:
                 matched.append("tags")
             score = sum(w in fields[k] for w in filters["keywords"] for k in ("title", "tags"))
             results.append((score, dict(data, matched_fields=matched)))
         results.sort(key=lambda item: (-item[0], item[1]["id"]))
+        io.require(results or not warnings, "integrity", "No verified matches; inspect affected materials with status.")
         return dict(library_id=state["library_id"], items=[r[1] for r in results[offset:offset + limit]],
-                    total=len(results), offset=offset, limit=limit, has_more=offset + limit < len(results))
+                    warnings=warnings, total=len(results), offset=offset, limit=limit, has_more=offset + limit < len(results))
+
+
+def recommend_library(root, query_file):
+    root, q = _root(root), io.read_json(query_file)
+    facets = {"voice", "style", "mood", "groove", "arrangement", "narrative", "structure", "pronunciation"}
+    goals, limit = q.get("goals"), q.get("limit", 3)
+    io.require(set(q) <= {"goals","required","exclude","kinds","limit"}
+               and isinstance(goals, dict) and goals and set(goals) <= facets
+               and type(limit) is int and 1 <= limit <= 5, "query", "Provide musical goals and a limit of 1-5.")
+
+    def terms(values):
+        io.require(isinstance(values, list) and len(values) <= 24, "query", "Use short lists of musical terms.")
+        return list(dict.fromkeys(_normalized(_safe_text(v).strip()) for v in values))
+
+    goals = {key: terms(group) for key,group in goals.items()}
+    exclude, required, kinds = (terms(q.get(key, [])) for key in ("exclude", "required", "kinds"))
+    io.require(all(goals.values()) and set(required) <= goals.keys() and set(kinds) <= set(KINDS),
+               "query", "Every goal needs terms and every required facet must be in goals.")
+    ranked, cautions = [], []
+    with _locked(root):
+        state = _load(root, audit=False)
+        for row, rev, data in _active_cards(root, state, kinds):
+            primary = _normalized(" ".join([data["title"], *data["tags"]]))
+            context = primary + " " + _normalized(data["applies_to"])
+            hits = {facet:[w for w in words if w in context] for facet, words in goals.items()}
+            hits = {facet:terms for facet, terms in hits.items() if terms}
+            if not hits or not set(required) <= hits.keys():
+                continue
+            conflicts = sorted({w for terms in goals.values() for w in terms if w in _normalized(data["avoid_when"])}
+                               | {w for w in exclude if w in context})
+            item = {key:data[key] for key in ("id","title","revision","kind","permissions","applies_to","avoid_when")}
+            item.update(matches=hits, sha256=rev["sha256"], conflicts=conflicts, evidence="metadata_only")
+            if conflicts or data["kind"] == "avoid":
+                cautions.append(item)
+                continue
+            # Prefer coverage across needs, then direct title/tag evidence; do not reward tag stuffing.
+            direct = sum(any(w in primary for w in terms) for terms in hits.values())
+            ranked.append((-len(hits), -direct, row["id"], item))
+    ranked.sort(key=lambda r:r[:3])
+    return dict(library_id=state["library_id"], items=[r[3] for r in ranked[:limit]], total=len(ranked),
+                cautions=cautions[:limit], caution_count=len(cautions), scope="suggestions_only")
 
 
 def draft_lesson(root, project_root, archive_id, card_file, note_file):
@@ -450,7 +521,7 @@ def validated_selection(root, selection, purpose):
     selection_shape(selection)
     io.require(purpose in ("local", "generation"), "scope", "Unknown use purpose.")
     with _locked(root):
-        state = _load(root)
+        state = _load(root, audit=False)
         io.require(state["library_id"] == selection["library_id"], "identity", "This is a different library.")
         permissions = []
         for item in selection["items"]:
@@ -482,6 +553,7 @@ def main(argv=None):
                    "approve": [("entry-id", str), ("revision", int), ("approval-file", Path)],
                    "revoke": [("entry-id", str), ("reason-file", Path)],
                    "search": [("query-file", Path)], "show": [("entry-id", str)],
+                   "recommend": [("query-file", Path)],
                    "draft-lesson": [("project", Path), ("archive-id", str), ("card-file", Path), ("note-file", Path)]}
     for name, arguments in definitions.items():
         command = sub.add_parser(name)
@@ -500,6 +572,7 @@ def main(argv=None):
                     "approve": lambda: approve_entry(args.library, args.entry_id, args.revision, args.approval_file),
                     "revoke": lambda: revoke_entry(args.library, args.entry_id, args.reason_file),
                     "search": lambda: search_library(args.library, args.query_file),
+                    "recommend": lambda: recommend_library(args.library, args.query_file),
                     "show": lambda: get_entry(args.library, args.entry_id, args.revision),
                     "draft-lesson": lambda: draft_lesson(args.library, args.project, args.archive_id, args.card_file, args.note_file)}
         print(json.dumps(handlers[args.command](), ensure_ascii=False))

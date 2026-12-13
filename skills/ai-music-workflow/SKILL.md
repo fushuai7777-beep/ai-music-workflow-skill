@@ -1,8 +1,8 @@
 ---
 name: ai-music-workflow
-description: 管理歌曲创作、歌词版本、Suno 批次与定稿归档，以及制作人素材库的授权入库、检索、跨歌曲引用和经验草稿。用户要创作歌曲、复用制作笔记或参考作品、查询选择 Suno 功能、继续 Suno 制作、恢复中断或整理候选音频时使用；不用于一般音乐问答或独立录音混音。
+description: 歌曲创作与制作人素材推荐。用于设计段落、送唱纠音、英文 Suno Styles、生成或 Cover、恢复批次和 A/B 选曲、听审核对、双格式归档、交付记录及向 MV 交接；不用于一般音乐问答或独立录音混音。
 metadata:
-  version: "0.2.1-skill-preview.20261113.1"
+  version: "0.3.0-skill-preview.20261214.1"
 ---
 
 # AI Music Workflow
@@ -13,7 +13,18 @@ metadata:
 
 用户问“怎样改一句词并重新唱”“保留 Demo 旋律换编曲”“续写并拼全曲”“分析配器/段落”“下载怎么算”时，先读 [Suno 功能速查](references/suno-feature-guide.md) 中对应条目，再按需读 [MCP 工具对照](references/suno-mcp-map.md)；官方原文与新旧差异见 [来源索引](references/suno-official-sources.md)。只查功能或准备粘贴提示词时，不要求创建项目、不查账号、不调用生成。要执行才读当前 schema、核对本次授权并进入下述流程；文档有功能不等于工具已加载或账户可用。
 
+## 新版操作入口
+
+进入相应环节时，按 [版本、听审与交接](references/production-checks.md) 对应章节及命令执行：
+
+- 需求已明确且获准使用私人素材库，按 [制作人素材推荐](references/producer-library.md#召回与判断) 的 `recommend` 核对人声、曲风、律动、配器、叙事与冲突。只推荐，等制作人选择后引用。库不随包分发。
+- 新人声项目登记 `--display-file` 正式展示词和 `--file` 送唱稿；唱词发音问题只改送唱稿，词义变更另问。新批次用 `--context-file` 保存核实的工作区、操作、源及声音设置；优先 `--from-approved` 取批准全文。登记完整 variants 映射，选版用 `resolve-version`，无标签则核实原回执，不按 ID 顺序猜。
+- 听审按授权取得指定曲目证据，用 `record-listening` 生成逐行核对单、`compare-takes` 对照本曲要求；模型结果、文本回显、人工听审分开。未核实不判读音、不自动选定稿。
+- 归档核对 `current_archive_id`、`media_status` 和 `archive_outdated`。仅在另有交付要求和有效授权时用 `prepare-delivery`、`record-delivery` 逐封登记，`dispatch_status` 与本地归档分开。仅在需要 MV 时用 `mv-handoff` 导出单一母带、正式字及可用时间证据。无外发、生成或发布的默认授权。
+
 ## Suno 提示词交付
+
+分析歌曲风格或撰写 Styles 时，已获准的私人制作人素材库若有 `歌曲风格与提示词参考.md`，按需读取相关章节。库路径可从当前项目、已明确配置的私人库，或本机已授权的 `*-song-style-reference.md` 记忆定位说明恢复；没有明确路径就跳过，不扫描整盘、不强制建库。用参考词描述手头证据，而不是按词表推测实际录音；写 Styles 时优先说明流派分工、唱法、律动、主奏与段落变化，不堆标签，不发送整份私人参考或虚构制作元数据。
 
 新写或改写 Suno 风格提示词时，默认交付英文 Styles（本地制作包的 `style` 字段），即使用户用中文提需求。只要提示词时直接给一个可粘贴的 `text` 代码块，块内仅放英文制作描述；中文说明放在块外，不用中文方案代替最终提示词。歌词保留用户确认的原语言，不因 Styles 用英语而翻译唱词。用户明确要求中文或双语提示词时按其要求处理；已批准的历史提示词和归档原件不追溯翻译。具体字段分离与交付检查见 [创作修改与交接](references/creative-workflow.md#suno-提示词交付格式)。
 
@@ -80,10 +91,10 @@ python SCRIPT archive --project PROJECT
 
 | 文件 | 字段和约束 |
 | --- | --- |
-| PACKAGE | `title`、`style`、`lyrics_id`、`lyrics`、`instrumental`。人声：模式 false，歌词 ID 已批准，正文与批准版逐字相同。器乐：模式 true、ID null、正文空字符串。 |
+| PACKAGE | `title`、`style`、`lyrics_id`、`lyrics`、`instrumental`。人声：模式 false，歌词 ID 已批准，正文与批准版逐字相同。仅 prepare-batch 显式传 `--from-approved` 时省略 lyrics 字段，由批准文件填入。器乐：模式 true、ID null、正文空字符串。 |
 | AUTHORIZATION | `approval` 为实际批准说明；兼容字段 `max_generation_clicks` 为整数 1，表示本批最多一次生成动作：一次 MCP 创建调用或一次网页点击，不能各执行一次。不假定产出首数、点数或价格。 |
-| OBSERVATION | `status` 为 `uncertain` / `submitted` / `not_submitted`；`song_ids` 为观察到的 ID 列表；`evidence` 为脱敏核对事实。只有 submitted 必须有 ID，其他状态必须空列表。 |
-| DECISION | `notes` 必填；`selected_ids`、`rejected_ids` 可选，均为本地候选 UUID。`required_formats` 可选，例如 `["mp3","wav"]`，对每首选定歌曲分别检查。省略这些字段保留旧选择和格式要求，显式空列表清空。选择与拒绝不可重叠。拒绝先前选择时同时明确新选择或清空。 |
+| OBSERVATION | `status` 为 `uncertain` / `submitted` / `not_submitted`；`song_ids` 为观察到的 ID 列表；`evidence` 为脱敏核对事实。只有 submitted 必须有 ID，可另存已核对的 `variants` 与 `workspace_id`；其他状态必须空列表。 |
+| DECISION | `notes` 必填；`selected_ids`、`rejected_ids` 可选，均为本地候选 UUID。`required_formats` 可选，例如 `["mp3","wav"]`，对每首选定歌曲分别检查。省略保留旧选择和格式要求，显式空列表清空。拒绝先前选择时同时明确新选择或清空。缺少嵌入标识时按交接指南记录 `identity_confirmations`。 |
 
 制作包例子仅说明格式；正文应从本项目批准文件读取，不把示例当作用户材料：
 

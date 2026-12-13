@@ -86,6 +86,11 @@ def digest(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def content_hash(value):
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def atomic_move(source, target, *, replace=False):
     operation = os.replace if replace else os.rename
     for delay in (0.05, 0.1, 0.2, 0.4, None):

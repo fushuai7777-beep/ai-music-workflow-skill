@@ -311,7 +311,9 @@ class DistributionFlowTest(FlowCase):
         self.assertEqual({str(p.relative_to(skill)): p.read_bytes() for p in skill.rglob("*") if p.is_file()}, before_skill)
 
     def test_only_allowlisted_public_files_and_no_runtime_data(self):
-        self.assertEqual(len(DELIVERY_FILES), 12)
+        self.assertEqual({p.relative_to(SKILL).as_posix() for p in SKILL.rglob("*")
+                          if p.is_file() and "__pycache__" not in p.parts}, set(DELIVERY_FILES))
+        self.assertEqual(len(set(DELIVERY_FILES)), len(DELIVERY_FILES))
         for relative in DELIVERY_FILES:
             content = (SKILL / relative).read_text(encoding="utf-8")
             self.assertNotIn("\ufffd", content)

@@ -1,6 +1,6 @@
 # AI Music Workflow Skill
 
-版本：`0.2.1-skill-preview.20261113.1`。本次补充 Custom／Cover 分流、段落听审、歌词局部修订与定稿入库边界。保留歌词前置校对与私人误读清单、私人素材推荐、Styles 默认英文、官方功能手册、工作区前置、权限及原有脚本。仍为本地预览版，非公开稳定版，也不是旧应用的安装包。本机安装状态以实际路径、版本与回执为准。
+版本：`0.3.0-skill-preview.20261214.1`。本地预览版。新增按回执识别 A/B、双稿与纠音记录、素材推荐、时间码听审、音频身份检查、分卷与逐封交付状态、MV 交接。详见 [操作与输入示例](references/production-checks.md)。旧清单只读兼容，不自动迁移、补发或修改素材库。
 
 在助手对话中完成歌曲需求整理、歌词版本确认、Suno 制作包、人工选曲和本地归档。助手优先调用宿主已连接的 Suno 官方 MCP，浏览器补缺；附带的 Python 脚本仍只管理本地记录，不调用模型 API、不登录 Suno、不生成或下载音乐。没有新增 MCP 客户端、后台服务或网络依赖。
 
@@ -14,7 +14,7 @@
 
 ## 安装与识别
 
-1. 核对候选包文件名、版本和随包提供的 SHA-256 回执。解压后应只有一个 `ai-music-workflow` 顶层文件夹，内含下面的 12 个文件，不需要旧应用源码或私人项目数据。
+1. 核对候选包文件名、版本和随包提供的 SHA-256 回执。解压后应只有一个 `ai-music-workflow` 顶层文件夹，内含下面的 16 个文件，不需要旧应用源码或私人项目数据。
 2. 确认当前宿主的用户级 Skill 目录后，将整个文件夹放入其中。当前官方 Codex 文档的用户级目录是 `$HOME/.agents/skills`；已有环境若从 `.codex/skills` 识别旧安装，应先核对并复用原位置，不在两个目录重复安装同名 Skill。路径均以接收者自己的机器为准。[官方本地 Skill 说明](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)。
 3. 目标已存在时先停止，比较版本并备份到 Skill 扫描目录之外，得到升级确认后再替换；不要覆盖用户修改，也不要把歌曲文件放进安装目录。此候选包不是插件市场安装包。
 4. 新开一个对话，使用 `$ai-music-workflow`，让助手回报实际加载的 `SKILL.md` 位置与版本。没有识别到时，检查是否多套了一层文件夹、是否重复安装；仍未出现再重启宿主并核对其 Skill 设置。文件复制完成不等于发现验收通过。
@@ -32,9 +32,13 @@ ai-music-workflow/
   references/suno-feature-guide.md
   references/suno-mcp-map.md
   references/suno-official-sources.md
+  references/production-checks.md
   scripts/project.py
   scripts/library.py
   scripts/record_io.py
+  scripts/audio_probe.py
+  scripts/song_review.py
+  scripts/delivery.py
 ```
 
 ## 第一次开始
@@ -72,6 +76,13 @@ python -I -S "./scripts/project.py" --help
 4. 核对本批全部生成歌曲的工作区归属，人工试听并选定准确歌曲 ID。整理历史作品或迁移旧工作区须有对应授权，不因更新 Skill 自动移动。
 5. 默认取得选定版本的 MP3 与 WAV。先核对可用下载方式和费用，再分别核对实际落盘、格式、歌曲来源和哈希；未取得的格式保持缺失，不用改后缀或转码冒充。
 6. 按选定版本归档到 `PROJECT/final/` 下本次生成的独立目录，交付实际路径与文件链接。记录 `project_id` 以便恢复；归档复制文件，不删除输入原件。
+
+## 可直接对助手说
+
+- “只按已获准的本地素材库推荐人声和配器，各说清借鉴点和冲突。先不生成。”
+- “核对本批 A、B 的标签和歌曲 ID，标出副歌疑似重复、漏字和桥段停顿，没听过的不要当作已确认。”
+- “检查当前定稿有没有未核实的音频或纠音字。先在本地准备交接，不发送。”
+- “将选定版本交给 MV：送唱稿对齐，正式歌词做字幕，时间没核准就先给核对单。”
 
 ## 可选制作人素材库
 

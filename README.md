@@ -1,49 +1,55 @@
 # AI Music Workflow Skill
 
-面向歌曲创作的本地优先 Skill：在助手对话中整理需求、确认歌词、准备 Suno 制作包，记录生成批次、人工选曲和定稿归档。
+把一首歌从歌词、段落和英文 Suno Styles 做到选版、听审、归档和 MV 交接。制作记录留在你选择的本地目录里，换对话后可以从原项目继续。
 
-当前版本：`0.2.1-skill-preview.20261113.1`，**公开试用预览版，非正式稳定版**。这是独立 Skill 仓库，不包含旧应用后端、网页控制台或旧开发历史。
+**当前版本：`0.3.0-skill-preview.20261214.1`，公开预览版。** 这是独立的歌曲创作 Skill，不是旧应用的更新包，也不包含独立的 MV 生成工具。
 
-## 下载与开始
+[下载预览版](https://github.com/fushuai7777-beep/ai-music-workflow-skill/releases/tag/v0.3.0-skill-preview.20261214.1) · [安装说明](skills/ai-music-workflow/README.md#安装与识别) · [本版变化](RELEASE_NOTES.md) · [操作与输入示例](skills/ai-music-workflow/references/production-checks.md)
 
-1. 打开 [预发布页面](https://github.com/fushuai7777-beep/ai-music-workflow-skill/releases/tag/v0.2.1-skill-preview.20261113.1)，下载 Assets 中的 `ai-music-workflow-0.2.1-skill-preview.20261113.1.zip` 和 `CHECKSUMS.sha256`。
-2. 核对 ZIP 的 SHA-256，然后按 [独立安装与使用说明](skills/ai-music-workflow/README.md) 安装或备份升级。这个 ZIP 含完整的 12 个 Skill 文件；GitHub 自动生成的 Source code 包是仓库快照，不是安装包。
-3. 在支持本地 Skill、文件读写和命令执行的宿主中调用 `$ai-music-workflow`，核对实际加载路径与版本。
-4. 第一次任务先确认总项目目录，再确定单首歌曲目录。没有默认盘符，不把歌曲材料保存在 Skill 安装目录中。
+## 安装与升级
 
-示例请求：
+1. 从上述预览页的 Assets 下载 `ai-music-workflow-0.3.0-skill-preview.20261214.1.zip` 和 [CHECKSUMS.sha256](CHECKSUMS.sha256)。GitHub 自动生成的 Source code 是仓库快照，不是安装包。
+2. 核对 SHA-256。Windows PowerShell 可在下载目录运行：
 
-> 使用 $ai-music-workflow 帮我创作一首女声小清新歌曲。先问我总项目文件夹位置，只做歌词和制作包，未经我确认不要生成。
+   ```powershell
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\ai-music-workflow-0.3.0-skill-preview.20261214.1.zip'
+   ```
 
-本地脚本的已验证环境为 Windows、Python 3.12；只用标准库，无需启动旧应用或配置模型 API Key。操作 Suno 时优先使用宿主已连接、已授权的官方 MCP；缺少对应能力时使用获准浏览器或手动接管。
+3. 解压后核对顶层只有 `ai-music-workflow` 文件夹，内含 16 个文件。按[安装与识别](skills/ai-music-workflow/README.md#安装与识别)放入宿主的 Skill 目录。升级前先把旧版完整备份到宿主扫描范围外，不要保留两份同名安装。
+4. 在新会话中调用 `$ai-music-workflow`，核对实际加载路径和版号。新建歌曲前先确定总项目目录；续作提供原单曲目录。不要将歌曲放进安装目录。
+
+已验证的本地环境为 Windows、Python 3.12。脚本只用标准库，宿主需能发现 Skill、运行命令和读写获准的目录。仅写提示词不需要联网、建项目或配置模型密钥。
+
+## 可以直接这样用
+
+> $ai-music-workflow 这首歌只有歌词。先设计段落，检查容易误读的字；正式词不动，另给送唱稿和可粘贴的英文 Styles。先不生成。
+
+> 继续原项目。请按这批的回执找出 A 版，对照两版副歌有没有重复、桥段有没有停住。标明还需要我听的地方，不替我选定稿。
+
+> 从我已授权的私人素材库里推荐三种适合这首歌的人声或编配，说明匹配点和冲突。先不引用，也不外发。
 
 ## 工作流与边界
 
-- 先确认需求和歌词，再确认制作包；用户明确授权一次生成后才提交。结果不明时先核对，不重复点击。
-- 新项目在首次生成前核实同名 Suno 工作区；后续沿用，核对本批全部歌曲归属。仅复用 Styles 和指定音频源做 Cover 是两条路径。
-- 用户听审并选定准确歌曲 ID 后再下载；私人提示词入库不等于已经取得音频。
-- 默认交付选定版本的 MP3 与 WAV；两种文件分别核对，缺少要求格式时不能归档成通过。
-- 新对话通过原歌曲目录和 `project.json` 恢复，不依赖聊天历史，也不另建空项目冒充恢复。
-- 启动检查、网页连接、文件下载、完整解码、人工听审及公开发布是不同的验收层级。
+| 环节 | 记录与检查 |
+| --- | --- |
+| [歌词与批次](skills/ai-music-workflow/references/production-checks.md#双稿) | 正式歌词、送唱稿与纠音提示分别记录。按回执确认 A/B 和完整歌曲 ID，区分从头生成、只复用 Styles 和指定音源 Cover。 |
+| [素材推荐](skills/ai-music-workflow/references/producer-library.md#召回与判断) | 仅检索已授权内容，给出候选及冲突；推荐不代表选用或授权第三方使用。 |
+| [听审](skills/ai-music-workflow/references/production-checks.md#听审) | 有对齐证据时标记漏句、重复、停顿与发音疑点。文本回显不等于实际唱对。 |
+| [定稿与交付](skills/ai-music-workflow/references/production-checks.md#归档) | 核对已选版本、所需 MP3/WAV、内嵌标识、时长与哈希。分卷需同意，交付逐封留证；归档不等于已发送。 |
+| [MV 交接](skills/ai-music-workflow/references/production-checks.md#mv) | 导出核实的母带、正式歌词和时序证据。时间未确认时不制作猜测性字幕。 |
 
-脚本不会登录、生成或下载音乐，也不保证平台权益、连接稳定性或歌曲艺术质量。公开发布、费用、账号/权限修改、安装升级、迁移与删除都需明确授权。详细规则见 [SKILL.md](skills/ai-music-workflow/SKILL.md) 和 [Suno 操作与恢复](skills/ai-music-workflow/references/suno-workflow.md)。
+操作 Suno 时优先用宿主已连接和授权的官方 MCP，缺少能力时才由获准的浏览器或用户补足。首次生成前核实专属工作区，提交范围以本次授权为准，结果不明先查证、不重发。脚本本身不登录、生成、下载音乐或发送邮件。详见 [Skill 规则](skills/ai-music-workflow/SKILL.md) 和 [Suno 操作与恢复](skills/ai-music-workflow/references/suno-workflow.md)。
+
+**旧项目**可先只读核对，不自动迁移。缺 A/B 标签时找原回执，不按 ID 排序猜测。缺交付记录不等于从未发送，不能据此补发。回退工具不能回退歌曲数据，不要用旧版写入已经使用新版功能的项目。
 
 ## 验证与反馈
 
-仓库提供仅使用合成材料的本地回归，在仓库根目录执行：
+在仓库根目录运行合成测试：
 
 ```text
-python -m unittest discover -s tests -v
+python -B -X utf8 -m unittest discover -s tests -v
 ```
 
-测试覆盖版本与批准绑定、提交不明保护、双格式交付、文件完整性、中文空格目录、独立包运行、素材库权限和归档恢复，不替代真实平台或人工验收。
+测试覆盖本地记录、权限边界、版本恢复、格式检查、分卷和 MV 交接。测试结果不替代真实平台生成、人工听审、真实收件或另一台设备的安装验收。详见[预发布说明](RELEASE_NOTES.md)。
 
-**已知限制：**本版本尚未完成另一台干净电脑的真人安装与恢复，也未重新验收升级后的新会话自动发现和在线 Suno 全流程。前一候选版的本机安装与助手接管结果不能冒充本版验收。见 [预发布说明](RELEASE_NOTES.md)。
-
-反馈请提供版本、系统/Python/宿主版本、失败步骤、预期结果和脱敏错误。不要上传 API Key、Cookie、签名下载链接、私人歌曲材料或完整项目目录。
-
-## 分发范围
-
-本仓库仅包含 Skill、合成测试、公开说明与 ZIP 校验值。真实歌曲、个人配置、浏览器状态、内部日志和公开视频脚本均不在分发范围。Git 忽略规则不是保密机制，外发前仍需核对内容。
-
-本预览尚未附开源许可证，许可证由作者另行确认；本次发布不擅自添加新的授权条款。
+反馈请提供版号、系统与宿主、Python 版本、复现步骤和脱敏错误。不要上传密钥、Cookie、签名链接、私人歌曲、素材库、收发信息或完整项目。仓库仅提供 Skill、合成测试、公开说明与安装包校验值。此预览版未附开源许可证。

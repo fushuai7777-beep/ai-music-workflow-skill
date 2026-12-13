@@ -1,20 +1,27 @@
-# AI Music Workflow Skill 公开预览
+# AI Music Workflow Skill 0.3.0 公开预览
 
-版本：`0.2.1-skill-preview.20261113.1`。这是独立 Skill 的预发布，不是正式稳定版，也不是旧应用升级包。
+版本：`0.3.0-skill-preview.20261214.1`。本版重点解决选错版本、纠音字混入正式歌词，以及归档后难以确认交付进度的问题。仍为预发布，不是稳定版。
 
 ## 本版变化
 
-- **Suno 工作流**：优先使用宿主已连接的官方 MCP，浏览器补缺。首次生成前核对工作区；区分仅复用 Styles 的 Custom 和以指定音频为源的 Cover。一次授权只提交一次，结果不明先核对、不重发。
-- **歌词与听审**：保留正式稿与演唱提示稿的区别；支持生成前校对、私人误读清单、默认英文 Styles，以及全停、念白、和弦、调性和分句的专项听审。
-- **定稿与素材库**：以准确歌曲 ID 和成品实际 Styles 为准。私人素材按授权检索和复用；区分提示词入库与本地音频归档，后续候选不覆盖原定稿。
-- **独立使用**：附 Suno 功能手册、工具对照、安装和恢复说明。Python 脚本只管理本地记录，不直接登录、生成或下载。
+- **版本和生成记录**：按实际回执保存 A/B 对应关系、歌曲 ID 与制作上下文。支持记录工作区、操作类型、参考源、声音与参数，区分未设置和数值 0。结果不明时先核对。
+- **歌词与听审**：正式歌词、送唱稿和逐行纠音记录分开保存。可用授权取得的时序与文字证据比较两个版本，标记疑似漏词、重复和停顿。发音是否正确仍靠实际听审。
+- **制作人素材库**：按本曲人声、曲风、律动、配器等条件检索，列出匹配项和冲突。推荐、引用及向第三方提交是不同的授权。
+- **定稿与交付**：核对实际选中的 MP3、WAV 和歌曲身份。支持分卷预览、跨会话恢复与逐封回执，区分已归档、已发送、附件已回读和收件确认。脚本不直接发送邮件。
+- **MV 交接**：导出核实的定稿母带、两份歌词和时间证据。只在时序经过确认时用正式词生成字幕，不包含 MV 生成工具。
 
-## 下载与安装
+## 安装与升级
 
-从 Assets 下载 `ai-music-workflow-0.2.1-skill-preview.20261113.1.zip` 及 `CHECKSUMS.sha256`。核对校验值后，按 [独立安装与使用说明](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.2.1-skill-preview.20261113.1/skills/ai-music-workflow/README.md) 安装或备份升级。ZIP 含完整的 12 个 Skill 文件；不要用 GitHub 自动生成的 Source code 代替安装包。
+下载 Assets 里的 `ai-music-workflow-0.3.0-skill-preview.20261214.1.zip` 及 `CHECKSUMS.sha256`。安装包包含 16 个文件，GitHub 的 Source code 不是安装包。
 
-## 验证边界
+SHA-256：`8ee7d22018889fb304e622685febb521bc1363e4b7219c13d12520d3ddff2648`
 
-Windows、Python 3.12 下使用合成数据验证本地工作流，并检查安装包白名单及哈希。未在本次发布中重跑真实 Suno 生成、真实下载和人工听审；未重新验收另一台干净电脑的安装及新会话发现。生成完成或返回文本一致不等于实际发音、段落和艺术效果通过。
+先备份旧版，按[安装说明](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/README.md#安装与识别)整目录替换。新会话核实加载位置与版本。旧项目先只读检查，不自动迁移或补发。旧回执证据不足时不推断 A/B。回退只恢复工具，不恢复项目数据。
 
-分发不包含旧开发历史、真实歌曲、私人素材库、账号凭据或内部日志。未新增开源许可证。反馈请提供版本、环境、失败步骤及脱敏错误，不要附私人歌曲材料、密钥或签名链接。
+[版本、听审与交接用法](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/references/production-checks.md) · [素材推荐用法](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/references/producer-library.md#召回与判断)
+
+## 验证与限制
+
+在 Windows、Python 3.12 下，安装包隔离测试 145 项通过。脚本仅使用标准库，不包含私人歌曲、素材库、账号或本地配置。平台操作依赖宿主连接与本次授权。
+
+未把离线测试当作真实平台生成、下载、听审或收件验收。另一台干净电脑的本版安装与新会话自动发现仍待验证。反馈请仅提供脱敏步骤与错误信息。未新增许可证。

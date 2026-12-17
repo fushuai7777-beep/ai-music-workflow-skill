@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import secrets
 from contextlib import contextmanager, nullcontext
 import json
 import os
@@ -114,6 +116,8 @@ def _load(root: Path) -> dict[str, Any]:
                      "schema", "Workspace verification requires an observed result.")
         _require(bool(batch["song_ids"]) == (batch["submission_status"] == "submitted"),
                  "schema", "Song identities do not match submission state.")
+        if _is_local(batch.get("context")):
+            _check_ace_records(batch)
         _fields(batch["authorization"], dict(approval=str, max_generation_clicks=int))
         _require(type(batch["authorization"]["max_generation_clicks"]) is int
                  and batch["authorization"]["max_generation_clicks"] == 1,
@@ -293,7 +297,139 @@ def approve_lyrics(root: Path, lyrics_id: str, approval_file: Path) -> dict[str,
     return row
 
 
+def _is_local(context):
+    return isinstance(context, dict) and context.get("platform") == "ace_local"
+
+
+def _only_score(batch):
+    ctx = batch.get("context")
+    return _is_local(ctx) and ctx["operation"] == "score_only"
+
+
+def _ace_workspace(state):
+    prior = {b["context"]["workspace_id"] for b in state["batches"]
+             if _is_local(b.get("context")) and b["submission_status"] != "not_submitted"}
+    _require(len(prior) <= 1, "workspace", "Conflicting ACE project workspaces; check the original batches.")
+    return next(iter(prior), None)
+
+
+def _ace_context(data):
+    score = data.get("operation") == "score"
+    _require(set(data) == ({"platform", "workspace_id", "operation", "controls"} |
+                           ({"score_sha256"} if score else set()))
+             and data["operation"] in ("compose", "score", "score_only")
+             and isinstance(data["workspace_id"], str) and re.fullmatch("[0-9a-f]{12}", data["workspace_id"]),
+             "context", "Use a dedicated ACE local workspace and a supported local operation.")
+    if score:
+        _require(isinstance(data["score_sha256"], str) and re.fullmatch("[0-9a-f]{64}", data["score_sha256"]),
+                 "context", "Missing approved ABC score digest.")
+    c = data["controls"]
+    _require(isinstance(c, dict) and set(c) <= {"duration", "max_duration", "seed", "bpm",
+                                               "keyscale", "timesignature", "batch"}
+             and type(c.get("seed")) is int and 0 <= c["seed"] <= 2147483646
+             and type(c.get("batch", 1)) is int and c.get("batch", 1) in (1, 2),
+             "context", "Specify a fixed seed and one or two local takes.")
+    for k, limit in (("duration", 600), ("max_duration", 600), ("bpm", 300)):
+        if k in c:
+            _require(type(c[k]) in (int, float) and 1 <= c[k] <= limit, "context", "Invalid ACE timing.")
+    _require(c.get("duration", 1) <= c.get("max_duration", 600)
+             and type(c.get("timesignature", 4)) is int and 2 <= c.get("timesignature", 4) <= 12,
+             "context", "Check the target duration, limit and beats per bar.")
+    if "keyscale" in c:
+        _require(isinstance(c["keyscale"], str) and re.fullmatch(r"[A-G][#b♭]? (major|minor)", c["keyscale"]),
+                 "context", "Use a key such as D minor.")
+    return data
+
+
+def _ace_score(text):
+    score = _clean(text).strip()
+    _require(len(score.encode("utf-8")) <= 65536 and re.search(r"(?m)^K:\s*\S+", score)
+             and score.endswith("|") and "\x00" not in score,
+             "score", "Expected a complete UTF-8 ABC score with a key and final bar line.")
+    return score
+
+
+def _score_check(score, controls):
+    """Compare the ABC header with intent, not measured audio or a server echo."""
+    header = {}
+    for line in score.splitlines():
+        field = line.partition("%")[0].strip()
+        meter = re.fullmatch(r"M:\s*(\d{1,2})/[1-9]\d?", field)
+        if meter:
+            header["timesignature"] = int(meter[1])
+        tempo = re.fullmatch(r"Q:\s*(?:(\d{1,2})/([1-9]\d?)\s*=\s*)?(\d{1,4}(?:\.\d{1,4})?)", field)
+        if tempo:
+            header["bpm"] = round(float(tempo[3]) * 4 * int(tempo[1] or 1) / int(tempo[2] or 4), 4)
+        if field.startswith("K:"):
+            key = re.fullmatch(r"K:\s*([A-G][#b♭]?)\s*(m|min|minor|maj|major)?", field)
+            if key:
+                mode = "minor" if key[2] in ("m", "min", "minor") else "major"
+                header["keyscale"] = key[1].replace("♭", "b") + " " + mode
+            break
+    mismatches, missing = [], []
+    for k in ("bpm", "timesignature", "keyscale"):
+        if k not in controls:
+            continue
+        if k not in header:
+            missing.append(k)
+        elif (float(header[k]) != float(controls[k]) if k != "keyscale"
+              else header[k] != str(controls[k]).replace("♭", "b")):
+            mismatches.append(k)
+    return dict(header=header, mismatches=mismatches, missing=missing)
+
+
+def _score_input(root, batch):
+    context = batch.get("context")
+    if _is_local(context) and context["operation"] == "score":
+        return _verify(root, dict(path=f"batches/{batch['id']}/input.abc", sha256=context["score_sha256"]))
+
+
+def _ace_payload(root, batch):
+    context = batch.get("context")
+    _require(_is_local(context), "context", "This is not a local ACE batch.")
+    package = _json(_verify(root, batch, "package_path", "package_sha256"))
+    caption, lyrics = _clean(package["style"]), _clean(package["lyrics"], empty=True)
+    _require(len(caption) + len(lyrics) <= 4096, "size", "ACE caption and lyrics exceed 4096 characters.")
+    payload = dict(caption=caption, lyrics=lyrics, workspace=context["workspace_id"],
+                   abc=True, music=context["operation"] != "score_only", streaming=False,
+                   concurrency=1, **context["controls"])
+    payload.setdefault("batch", 1)
+    path = _score_input(root, batch)
+    if path:
+        payload["score"] = _ace_score(_text(path))
+    return payload
+
+
+def _check_ace_records(batch):
+    expected = batch["context"]["controls"].get("batch", 1)
+    ids = batch["song_ids"]
+    if ids:
+        _require(batch.get("workspace_verified") and len(ids) == len(set(ids)) == expected
+                 and all(re.fullmatch("[0-9a-f]{32}", sid) for sid in ids)
+                 and batch.get("variants") == dict(zip("AB", ids)),
+                 "identity", "Incomplete or conflicting ACE identities.")
+    status = batch["submission_status"]
+    receipt = batch.get("ace_receipt")
+    if status in ("uncertain", "submitted"):
+        _require(isinstance(batch.get("ace_request_sha256"), str)
+                 and re.fullmatch("[0-9a-f]{64}", batch["ace_request_sha256"]),
+                 "integrity", "Missing claim for a local ACE batch.")
+    if receipt is not None or ids:
+        _identities(receipt)
+        _require(status in ("uncertain", "submitted") and len(receipt) == len(set(receipt)) == expected
+                 and all(re.fullmatch("[0-9a-f]{32}", sid) for sid in receipt)
+                 and (not ids or set(receipt) == set(ids)),
+                 "identity", "Inconsistent ACE receipt.")
+    _require(isinstance(batch.get("scores", {}), dict), "schema", "Invalid local score index.")
+    for sid, record in batch.get("scores", {}).items():
+        _fields(record, dict(path=str, sha256=str))
+        _require(sid in ids and record["path"] == f"batches/{batch['id']}/{sid}.abc",
+                 "integrity", "Unexpected local output score.")
+
+
 def _context(data):
+    if _is_local(data):
+        return _ace_context(data)
     keys = {"platform", "workspace_id", "operation", "source_id", "voice_id", "controls"}
     _require(isinstance(data, dict) and set(data) <= keys and data.get("platform") == "suno"
              and data.get("operation") in ("custom", "cover", "extend", "add_vocals", "add_instrumental")
@@ -360,9 +496,9 @@ def resolve_version(root, batch_id, label, receipt_file=None):
 
 
 def prepare_batch(root: Path, package_file: Path, authorization_file: Path, *, library_root=None,
-                  context_file=None, from_approved=False) -> dict[str, Any]:
+                  context_file=None, from_approved=False, score_file=None) -> dict[str, Any]:
     return _create_batch(root, package_file, authorization_file, library_root=library_root,
-                         context_file=context_file, from_approved=from_approved)
+                         context_file=context_file, from_approved=from_approved, score_file=score_file)
 
 
 def import_existing_batch(root: Path, package_file: Path, authorization_file: Path,
@@ -374,9 +510,25 @@ def import_existing_batch(root: Path, package_file: Path, authorization_file: Pa
 
 def _create_batch(root: Path, package_file: Path, authorization_file: Path,
                   observation: dict[str, Any] | None = None, *, library_root=None, context_file=None,
-                  from_approved=False) -> dict[str, Any]:
+                  from_approved=False, score_file=None) -> dict[str, Any]:
     root, package, authorization = _root(root), _json(package_file), _json(authorization_file)
-    context = _context(_json(context_file)) if context_file is not None else None
+    context = _json(context_file) if context_file is not None else None
+    local = _is_local(context)
+    _require(not (local and observation), "context", "Reconcile local sessions with ace_local.py sync.")
+    _require((score_file is not None) == (local and context.get("operation") == "score"),
+             "score", "Only the ACE score operation requires --score-file.")
+    if local:
+        _require("score_sha256" not in context and isinstance(context.get("controls", {}), dict),
+                 "context", "Specify local controls; the score digest is computed from the file.")
+        context.setdefault("controls", {}).setdefault("seed", secrets.randbelow(2147483647))
+        if score_file is not None:
+            score = _ace_score(_text(score_file))
+            context["score_sha256"] = hashlib.sha256(score.encode("utf-8")).hexdigest()
+    if context is not None:
+        context = _context(context)
+    if score_file is not None:
+        conflicts = _score_check(score, context["controls"])["mismatches"]
+        _require(not conflicts, "score", "ABC header conflicts with controls: " + ", ".join(conflicts))
     if from_approved:
         _require("lyrics" not in package and package.get("instrumental") is False, "package",
                  "With --from-approved supply a vocal package without the lyrics field.")
@@ -392,7 +544,7 @@ def _create_batch(root: Path, package_file: Path, authorization_file: Path,
     _require(type(authorization["max_generation_clicks"]) is int
              and authorization["max_generation_clicks"] == 1,
              "authorization", "One explicitly approved generation click per batch.")
-    guard = _reference_guard(root, library_root) if observation is None else nullcontext(None)
+    guard = _reference_guard(root, library_root, local=local) if observation is None else nullcontext(None)
     with guard as reference_id, _edit(root) as state:
         if observation is None:
             _require(state.get("active_reference_id") == reference_id, "changed", "References changed; recheck before preparing.")
@@ -412,6 +564,7 @@ def _create_batch(root: Path, package_file: Path, authorization_file: Path,
             if overlaps:
                 _require(len(overlaps) == 1, "identity", "Observed songs span existing batches.")
                 existing = overlaps[0]
+                _require(not _is_local(existing.get("context")), "identity", "Only sync may reconcile an ACE batch.")
                 saved = _verify(root, existing, "package_path", "package_sha256")
                 _require(set(existing["song_ids"]) == set(observation["song_ids"]) and _json(saved) == package
                          and (context is None or context == existing.get("context"))
@@ -420,11 +573,19 @@ def _create_batch(root: Path, package_file: Path, authorization_file: Path,
                 _bind_observation(existing, observation)
                 _append_evidence(existing, "submitted", observation["evidence"])
                 return existing
+        if local:
+            _require(_ace_workspace(state) in (None, context["workspace_id"]), "workspace",
+                     "Use the original ACE workspace for this project.")
+            _require(package["title"] == state["title"], "context", "Use the approved local project title.")
+            _require(len(package["lyrics"])+len(package["style"]) <= 4096,
+                     "size", "ACE caption and lyrics exceed 4096 characters.")
         identity = _id()
         relative = f"batches/{identity}/package.json"
         if observation and "workspace_id" in observation:
             _require(context and context["workspace_id"] == observation["workspace_id"],
                      "identity", "Observed workspace differs from the supplied context.")
+        if score_file is not None:
+            _write_new(root, f"batches/{identity}/input.abc", score)
         path = _write_new(root, relative, json.dumps(package, ensure_ascii=False, indent=2) + "\n")
         row = dict(id=identity, lyrics_id=package["lyrics_id"], package_path=relative,
                    package_sha256=_digest(path), authorization=authorization,
@@ -478,6 +639,9 @@ def record_submission(root: Path, batch_id: str, observation_file: Path, *, libr
     with guard as reference_id, _edit(root) as state:
         row = _find(state["batches"], batch_id)
         old = row["submission_status"]
+        if _is_local(row.get("context")):
+            _require(old == "prepared" and status == "not_submitted" and not row.get("ace_receipt"),
+                     "state", "Only unstarted ACE batches may be cancelled here. Use ace_local.py to reconcile.")
         if ids:
             _require(not any(b["id"] != batch_id and set(b["song_ids"]).intersection(ids) for b in state["batches"]),
                      "identity", "Observed song already belongs to another batch; reconcile without resubmitting.")
@@ -545,10 +709,14 @@ def clear_references(root, reason_file):
 
 
 @contextmanager
-def _reference_guard(root, library_root, batch_id=None):
+def _reference_guard(root, library_root, batch_id=None, *, local=False):
     state = _load(root)
-    ref_id = (state.get("active_reference_id") if batch_id is None
-              else _find(state["batches"], batch_id).get("reference_id"))
+    if batch_id is None:
+        ref_id = state.get("active_reference_id")
+    else:
+        batch = _find(state["batches"], batch_id)
+        ref_id = batch.get("reference_id")
+        local = _is_local(batch.get("context"))
     if ref_id is None:
         yield None
         return
@@ -557,7 +725,7 @@ def _reference_guard(root, library_root, batch_id=None):
     library = _sibling("library")
     library.disjoint(root, library_root)
     # Keep the library stable until the project record is checked and saved.
-    with library.validated_selection(library_root, snapshot["selection"], "generation"):
+    with library.validated_selection(library_root, snapshot["selection"], "local" if local else "generation"):
         yield ref_id
 
 
@@ -578,6 +746,9 @@ def _generation_ready(root, state, batch):
         _require(payload["lyrics"] == "", "integrity", "Instrumental package contains lyrics.")
     if batch.get("reference_id"):
         _snapshot(root, state, batch["reference_id"])
+    if _is_local(batch.get("context")):
+        _require(payload["title"] == state["title"], "context", "Local project title changed.")
+        _ace_payload(root, batch)
 
 
 def check_generation(root, batch_id, library_root=None):
@@ -622,8 +793,13 @@ def _media_summary(selected, checks, reviews):
     return result
 
 
-def _source_page(value: str, song_id: str) -> str:
+def _source_page(value: str, song_id: str, batch=None) -> str:
     value = _clean(value)
+    if batch and _is_local(batch.get("context")):
+        _require(batch.get("workspace_verified") and batch["context"]["operation"] != "score_only"
+                 and value == "ace-local://sessions/" + song_id,
+                 "source", "Use the verified ACE local session identity, not a cloud link.")
+        return value
     try:
         url = urlsplit(value)
         valid = (url.scheme == "https" and url.hostname in ("suno.com", "www.suno.com")
@@ -641,11 +817,13 @@ def _source_page(value: str, song_id: str) -> str:
 
 def add_candidate(root: Path, batch_id: str, song_id: str, source_file: Path,
                   source_page: str) -> dict[str, Any]:
-    root, source_page = _root(root), _source_page(source_page, song_id)
+    root = _root(root)
     media = _media_check(source_file, song_id)
     digest = _digest(source_file)
     with _edit(root) as state:
         batch = _find(state["batches"], batch_id)
+        _require(not _only_score(batch), "score", "A score-only batch cannot contain audio.")
+        source_page = _source_page(source_page, song_id, batch)
         _require(batch["submission_status"] == "submitted" and song_id in batch["song_ids"],
                  "identity", "Song was not observed in this submitted batch.")
         previous = [row for row in state["candidates"] if row["song_id"] == song_id]
@@ -727,9 +905,9 @@ def archive_project(root: Path) -> dict[str, Any]:
             for candidate in selected:
                 audio = _verify(root, candidate)
                 checks[candidate["id"]] = _media_check(audio, candidate["song_id"])
-                _source_page(candidate["source_page"], candidate["song_id"])
                 sources[candidate["path"]] = (audio, candidate["sha256"])
                 batch = _find(state["batches"], candidate["batch_id"])
+                _source_page(candidate["source_page"], candidate["song_id"], batch)
                 sid = candidate["song_id"]
                 _require(sid in batch["song_ids"] and sum(sid in b["song_ids"] for b in state["batches"]) == 1,
                          "identity", "The selected song must belong to exactly one observed batch.")
@@ -737,6 +915,15 @@ def archive_project(root: Path) -> dict[str, Any]:
                 versions[sid] = dict(label=label, batch_id=batch["id"], context=batch.get("context"),
                                      workspace_verified=batch.get("workspace_verified", False),
                                      lyrics_id=batch["lyrics_id"], package_sha256=batch["package_sha256"])
+                score_file = _score_input(root, batch)
+                if score_file:
+                    relative = score_file.relative_to(root).as_posix()
+                    versions[sid]["score_input"] = relative
+                    sources[relative] = (score_file, batch["context"]["score_sha256"])
+                if sid in batch.get("scores", {}):
+                    score = batch["scores"][sid]
+                    versions[sid]["score_output"] = score["path"]
+                    sources[score["path"]] = (_verify(root, score), score["sha256"])
                 _require(batch["submission_status"] == "submitted" and candidate["song_id"] in batch["song_ids"],
                          "identity", "Selected audio has inconsistent batch provenance.")
                 package = _verify(root, batch, "package_path", "package_sha256")
@@ -829,6 +1016,7 @@ def record_listening(root, evidence_file):
     review = _sibling("song_review")
     with _edit(root) as state:
         batch = _song_batch(state, data.get("song_id"))
+        _require(not _only_score(batch), "score", "A score-only batch has no audio to review.")
         sung, rows = "", []
         _verify(root, batch, "package_path", "package_sha256")
         if batch["lyrics_id"] is not None:
@@ -864,6 +1052,7 @@ def compare_takes(root,batch_id,targets_file,receipt_file=None):
     state = _load(root)
     batch = _find(state["batches"],batch_id)
     _require(batch["submission_status"] == "submitted","identity","Need an observed batch.")
+    _require(not _only_score(batch), "score", "A score-only batch has no audio to compare.")
     _verify(root,batch,"package_path","package_sha256")
     review = _sibling("song_review")
     goals = review.targets(_json(targets_file))
@@ -882,6 +1071,7 @@ def compare_takes(root,batch_id,targets_file,receipt_file=None):
 
 def _pronunciation_status(root, state):
     reports, marks = {}, {}
+    scores = {sid for b in state["batches"] if _only_score(b) for sid in b["song_ids"]}
     for item in state.get("listening", []):
         current = _listening_report(root, state, item)
         sid = item["song_id"]
@@ -901,6 +1091,8 @@ def _pronunciation_status(root, state):
         songs = [s for b in state["batches"] if b["lyrics_id"] == lyric["id"] for s in b["song_ids"]]
         for sid in songs or [None]:
             stage = "submitted_pending_listen" if sid else "not_submitted"
+            if sid in scores:
+                stage = "score_only_no_audio"
             if reports.get(sid,{}).get("text_status") == "match":
                 stage = "text_confirmed_pending_listen"
             for n in risks:
@@ -1037,12 +1229,18 @@ def project_status(root: Path, *, library_root=None) -> dict[str, Any]:
         try:
             if "package_path" in row:
                 _verify(root, row, "package_path", "package_sha256")
+                _score_input(root, row)
+                for part in row.get("scores", {}).values():
+                    _verify(root, part)
             else:
                 _verify(root, row)
         except (ProjectError, OSError):
             problems.append("artifact_missing_or_changed:" + row["id"])
     current_archive = None
     current_manifest = None
+    selected_songs = {c["song_id"] for c in state["candidates"] if c["id"] in state["final_selection"]}
+    selected_scores = {sid: item["path"] for b in state["batches"] if _is_local(b.get("context"))
+                       for sid, item in b.get("scores", {}).items() if sid in selected_songs}
     for row in state["archives"]:
         try:
             folder = _path(root, row["path"])
@@ -1059,13 +1257,19 @@ def project_status(root: Path, *, library_root=None) -> dict[str, Any]:
                      "integrity", "Archive review is not checksummed; manual verification required.")
             if (row["selected_ids"] == state["final_selection"]
                     and row.get("required_formats", []) == state.get("required_formats", [])
-                    and exported.get("reviews") == state["reviews"]):
+                    and exported.get("reviews") == state["reviews"]
+                    and all(exported.get("versions", {}).get(sid, {}).get("score_output") == path
+                            for sid, path in selected_scores.items())):
                 current_archive, current_manifest = row["id"], exported
         except (ProjectError, OSError):
             problems.append("archive_missing_or_changed:" + row["id"])
     next_action = "continue_project"
-    if any(b["submission_status"] == "uncertain" for b in state["batches"]):
-        next_action = "reconcile_suno"
+    for pending_batch in state["batches"]:
+        if pending_batch["submission_status"] == "prepared" and _is_local(pending_batch.get("context")):
+            next_action = "review_ace_local_batch"
+        if pending_batch["submission_status"] == "uncertain":
+            next_action = "reconcile_ace_local" if _is_local(pending_batch.get("context")) else "reconcile_suno"
+            break
     if problems:
         next_action = "repair_files"
     missing = _missing_formats(state)
@@ -1088,7 +1292,13 @@ def project_status(root: Path, *, library_root=None) -> dict[str, Any]:
                     library = _sibling("library")
                     library.disjoint(root, library_root)
                     snapshot = _snapshot(root, state, ref_id)
-                    with library.validated_selection(library_root, snapshot["selection"], "generation"):
+                    uses = [b for b in state["batches"] if b.get("reference_id") == ref_id
+                            and b["submission_status"] in ("prepared", "uncertain")]
+                    if not uses:
+                        uses = [b for b in state["batches"] if b.get("reference_id") == ref_id
+                                and b["submission_status"] == "submitted"][-1:]
+                    purpose = "local" if uses and all(_is_local(b.get("context")) for b in uses) else "generation"
+                    with library.validated_selection(library_root, snapshot["selection"], purpose):
                         pass
                 except (ProjectError, OSError) as exc:
                     reference_status = "invalid"
@@ -1175,6 +1385,7 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--context-file", type=Path)
         if name == "prepare-batch":
             command.add_argument("--from-approved", action="store_true")
+            command.add_argument("--score-file", type=Path)
         if name == "prepare-delivery":
             command.add_argument("--split-approval-file", type=Path)
         if name == "add-lyrics":
@@ -1196,7 +1407,8 @@ def main(argv: list[str] | None = None) -> int:
             "status": lambda: project_status(args.project, library_root=args.library),
             "prepare-batch": lambda: prepare_batch(args.project, args.package_file, args.authorization_file,
                                                      library_root=args.library, context_file=args.context_file,
-                                                     from_approved=args.from_approved),
+                                                     from_approved=args.from_approved,
+                                                     score_file=args.score_file),
             "import-existing-batch": lambda: import_existing_batch(args.project, args.package_file, args.authorization_file,
                                                                      args.observation_file, context_file=args.context_file),
             "resolve-version": lambda: resolve_version(args.project, args.batch_id, args.label, args.receipt_file),

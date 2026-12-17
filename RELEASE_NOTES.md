@@ -1,27 +1,28 @@
-# AI Music Workflow Skill 0.3.0 公开预览
+# AI Music Workflow Skill 0.4.0 公开预览
 
-版本：`0.3.0-skill-preview.20261214.1`。本版重点解决选错版本、纠音字混入正式歌词，以及归档后难以确认交付进度的问题。仍为预发布，不是稳定版。
+版本：`0.4.0-skill-preview.20261214.1`。新增本地 ACE Music Flash 可选入口，保留原有 Suno 工作流。安装本 Skill 不会自动安装或启动模型。
 
-## 本版变化
+[直接下载 Skill ZIP](https://github.com/fushuai7777-beep/ai-music-workflow-skill/releases/download/v0.4.0-skill-preview.20261214.1/ai-music-workflow-0.4.0-skill-preview.20261214.1.zip) · [校验文件](https://github.com/fushuai7777-beep/ai-music-workflow-skill/releases/download/v0.4.0-skill-preview.20261214.1/CHECKSUMS.sha256) · [本地 Flash 操作指南](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.4.0-skill-preview.20261214.1/skills/ai-music-workflow/references/ace-local.md)
 
-- **版本和生成记录**：按实际回执保存 A/B 对应关系、歌曲 ID 与制作上下文。支持记录工作区、操作类型、参考源、声音与参数，区分未设置和数值 0。结果不明时先核对。
-- **歌词与听审**：正式歌词、送唱稿和逐行纠音记录分开保存。可用授权取得的时序与文字证据比较两个版本，标记疑似漏词、重复和停顿。发音是否正确仍靠实际听审。
-- **制作人素材库**：按本曲人声、曲风、律动、配器等条件检索，列出匹配项和冲突。推荐、引用及向第三方提交是不同的授权。
-- **定稿与交付**：核对实际选中的 MP3、WAV 和歌曲身份。支持分卷预览、跨会话恢复与逐封回执，区分已归档、已发送、附件已回读和收件确认。脚本不直接发送邮件。
-- **MV 交接**：导出核实的定稿母带、两份歌词和时间证据。只在时序经过确认时用正式词生成字幕，不包含 MV 生成工具。
+## 这次可以怎么用
+
+- **只写谱**：先生成可编辑的 ABC，核对速度、调性和每小节拍数，不合成音频。
+- **按确认谱试唱**：同谱生成一版或两版，保留谱面快照，按工作区、会话和种子分辨 A、B。
+- **直接作曲**：从批准的歌词与风格描述开始写谱并合成，可导出 MP3、WAV 和原生谱，进入已有听审、归档流程。
+- **恢复与隐私**：超时先核对原批次，不自动重发或切换到云端。查询本地版本默认不展示歌词和风格全文，复用权限与对外提交权限分开。
 
 ## 安装与升级
 
-下载 Assets 里的 `ai-music-workflow-0.3.0-skill-preview.20261214.1.zip` 及 `CHECKSUMS.sha256`。安装包包含 16 个文件，GitHub 的 Source code 不是安装包。
+下载 Assets 中的 `ai-music-workflow-0.4.0-skill-preview.20261214.1.zip` 和 `CHECKSUMS.sha256`。安装包内含 18 个文件，GitHub 的 Source code 是源码快照。**不含 ACE 引擎、权重、账号、素材库和私人作品。**
 
-SHA-256：`8ee7d22018889fb304e622685febb521bc1363e4b7219c13d12520d3ddff2648`
+SHA-256：`f421d87debac59fce9d61c57689be20981bebf95908387f6ea2f97b8ca830615`
 
-先备份旧版，按[安装说明](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/README.md#安装与识别)整目录替换。新会话核实加载位置与版本。旧项目先只读检查，不自动迁移或补发。旧回执证据不足时不推断 A/B。回退只恢复工具，不恢复项目数据。
+先备份原 Skill 和歌曲项目，再按[安装说明](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.4.0-skill-preview.20261214.1/skills/ai-music-workflow/README.md#安装与识别)替换整个 Skill 文件夹。不要让旧版写入使用了新功能的项目。在新对话中核对加载路径和版号。需要本机合成时，单独启动 [ACE Music Flash 0.1.2](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/v0.1.2/README.md)，再说：
 
-[版本、听审与交接用法](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/references/production-checks.md) · [素材推荐用法](https://github.com/fushuai7777-beep/ai-music-workflow-skill/blob/v0.3.0-skill-preview.20261214.1/skills/ai-music-workflow/references/producer-library.md#召回与判断)
+> $ai-music-workflow 只读检查本地 ACE Flash 的版本、设备与队列状态，不要生成，不连接云端。
 
 ## 验证与限制
 
-在 Windows、Python 3.12 下，安装包隔离测试 145 项通过。脚本仅使用标准库，不包含私人歌曲、素材库、账号或本地配置。平台操作依赖宿主连接与本次授权。
+Windows、Python 3.12 下，针对本次安装包的 176 项隔离测试通过，含 31 项本地 Flash 测试。已在一台部署设备上用测试词实测出谱、按谱双版、直接生成和音频导出。脚本只连接本机固定回环地址，云端 ACE MCP 与 Suno 是独立路径。
 
-未把离线测试当作真实平台生成、下载、听审或收件验收。另一台干净电脑的本版安装与新会话自动发现仍待验证。反馈请仅提供脱敏步骤与错误信息。未新增许可证。
+谱头不等于音频实测速度，按谱试唱不保证逐音复刻、人声一致或发音准确。测试不替代用户听审、其他设备安装验证或外部交付。反馈请仅提供脱敏步骤与错误信息。

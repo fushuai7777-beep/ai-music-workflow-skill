@@ -121,13 +121,15 @@ attach 可用于写词，不要求先授权生成。项目保存 references 下�
 
 ## 生成与历史
 
+本机专用：[本地 ACE Music Flash](ace-local.md) 的 `prepare-batch`、`check-generation` 和 `submit` 均传 `--library LIBRARY`，要求当前版本允许助手读取和复用，另核实本次使用目的。仅本机复用不授予任何外发许可。切换为云端前须按外发目的重新核验；不因本地检查通过就把引用或项目发给外部。下面的 `record-submission` 顺序只用于 Suno。
+
 有引用的 prepare-batch、check-generation、首次 record-submission uncertain 均须传 `--library LIBRARY`。MCP 与网页共用同一套检查，提交前顺序：
 
 1. 核对用户批准的制作包、一次生成授权、MCP 请求字段或页面字段，以及第三方使用范围。
 2. `python PROJECT_SCRIPT check-generation --project PROJECT --batch-id BATCH --library LIBRARY`。
 3. 紧接着 record-submission uncertain（同样传库路径），确认成功后才按 Suno 协议执行一次生成动作；一次 MCP 调用或一次网页点击，不能分别生成。
 
-库缺失、身份不符、条目停用、新版替换、原件变化或范围不足均停止。不能用快照缓存绕过实时核验。无库引用的旧项目无需库路径。status 的 unverified 只是未核验，不是可生成；reconcile_suno 仍须先处理旧未决状态。
+库缺失、身份不符、条目停用、新版替换、原件变化或范围不足均停止。不能用快照缓存绕过实时核验。无库引用的旧项目无需库路径。status 的 unverified 只是未核验，不是可生成；reconcile_suno 或 reconcile_ace_local 仍须先处理旧未决状态。
 
 本地检查与平台提交不是原子事务。暂停或素材变化后重新核验；若已写 uncertain 则先恢复状态，不重复提交或切换通道重试。停用不能撤回已发生的平台动作。历史补登记不自动补造当前引用来源，历史查看不要求库在线。MCP 接入不扩大素材权限，不自动上传素材原件或整库。
 

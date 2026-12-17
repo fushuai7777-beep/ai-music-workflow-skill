@@ -21,6 +21,8 @@ python -I -S P approve-lyrics --project D --lyrics-id LYRIC_ID --approval-file A
 
 ## 版本
 
+本地 ACE Music Flash 另见[本地专用流程](ace-local.md)。`platform=ace_local` 的 A/B 按原回执、工作区及种子核实，由 `submit` / `sync` 登记，不手写 Suno 回执。原生 ABC 可作创作证据，不能当作音频听审结果。下方为 Suno 示例。
+
 新 Suno 批次在平台上核实工作区后传 `--context-file CONTEXT`。这是本地审计记录，不是任意拼接的接口参数；实际能力按当前工具定义。`platform` 固定 suno；`operation` 可为 custom、cover、extend、add_vocals、add_instrumental；custom 不带源，其他带 `source_id`。`voice_id` 和三个 0-1 滑杆只填实际明确设置的项，0 不等于留空。不能从存档提示词推断 Voice ID。
 
 ```json
@@ -52,7 +54,7 @@ python -I -S P resolve-version --project D --batch-id B --label A
 
 ## 听审
 
-只处理用户指定、明确允许的歌曲。助手核对当前宿主工具、平台权限及分析范围，按 [MCP 对照](suno-mcp-map.md) 获取 `audio_analysis` 和 `audio_lyrics_alignment`。终态不可用时停止，部分结果标出缺失。无工具也可用已提供的合法时间数据；不要为核听自动上传、生成或付费。脚本不联网、不做语音识别。
+只处理用户指定、明确允许的歌曲。本地 Flash 只用已授权的本机音频和本地证据，不能为分析而发给 Suno；只有谱时不做音频听审。仅针对 Suno 来源，核对当前宿主工具、平台权限及分析范围后，按 [MCP 对照](suno-mcp-map.md) 获取 `audio_analysis` 和 `audio_lyrics_alignment`。终态不可用时停止，部分结果标出缺失。无工具也可用已提供的合法时间数据；不要为核听自动上传、生成或付费。此听审脚本不联网、不做语音识别。
 
 把返回内容精简为下列本地格式，单位为秒；标签为字符串列表，字段不存在就省略，不能编造空缺的证据。words 按时间顺序，需要 text、start、end、success，估算位置保留 false。没有可靠时间的词不能凭空配时。可按实际内容补 `analysis.beats`，如 `[{"time":0.5,"bar_position":1}]`。只传文字/时序/曲目，不传临时链接。
 
@@ -71,7 +73,7 @@ python -I -S P compare-takes --project D --batch-id B --targets-file TARGETS
 
 ## 归档
 
-按已选歌曲的完整 ID 和候选 UUID 选择所需格式；仍用主流程 add-candidate、review、archive。核对选中版本的来源、嵌入标识、格式、时长和哈希。MP3 逐帧检查，WAV 检查 PCM 长度和可读元数据，不做完整解码或听感判断。跨格式差值超过 250 ms、识别出不同歌曲 ID、缺指定格式会拦截归档。缺少标识时可做本地快照，但 `media_status=needs_review`，不能直接交付或出 MV。
+按已选歌曲的完整 ID 和候选 UUID 选择所需格式；本地 Flash 的 export 已登记候选，不重复添加；其他来源按主流程 add-candidate。之后共用 review、archive。核对选中版本的来源、嵌入标识、格式、时长和哈希。MP3 逐帧检查，WAV 检查 PCM 长度和可读元数据，不做完整解码或听感判断。跨格式差值超过 250 ms、识别出不同歌曲 ID、缺指定格式会拦截归档。缺少标识时可做本地快照，但 `media_status=needs_review`，不能直接交付或出 MV。
 
 需要人工核验时，先对照平台源、下载回执与本地音频，确认所有选中文件属于同一录音。在 DECISION 里明确 `identity_confirmations`，如 `[{"song_id":"zFirst","candidate_ids":["selected_mp3","selected_wav"],"evidence":"实际复核依据"}]`，列齐同歌本次选定的 UUID。不能虚填、不能覆盖硬冲突；重新 review 并另做 archive。不能用接近的时长替代核实。
 

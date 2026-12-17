@@ -24,6 +24,7 @@ DELIVERY_FILES = (
     "references/suno-official-sources.md", "references/suno-workflow.md",
     "scripts/library.py", "scripts/project.py", "scripts/record_io.py", "scripts/audio_probe.py",
     "scripts/song_review.py", "scripts/delivery.py", "references/production-checks.md",
+    "scripts/ace_local.py", "references/ace-local.md",
 )
 LYRICS = "[Verse]\n\u98ce\u5439\u8fc7\u65e7\u8857\n\n[Chorus]\n\u6211\u4eec\u56de\u5bb6\n"
 
